@@ -272,7 +272,8 @@ static int create_io_queues(struct kt_target *controller,struct kt_target *q)
 }
 static int nvme_start(struct kt_target *t,unsigned int index)
 {
-    unsigned int domain,bus,slot,fn,fmt,j;
+    struct pci_dev *pdev=NULL;
+    unsigned int fmt,j;
     struct nvme_command cmd={};
     struct nvme_id_ctrl *ctrl;
     struct nvme_id_ns *ns;
@@ -283,10 +284,9 @@ static int nvme_start(struct kt_target *t,unsigned int index)
     int ret;
     lockdep_assert_held(&target_lock);
     for(j=0;j<queue_count;j++)max_depth=max(max_depth,qid_depth(j));
-    if(strlen(bdfs[index])!=12 ||
-       sscanf(bdfs[index],"%x:%x:%x.%x",&domain,&bus,&slot,&fn)!=4 ||
-       domain>65535 || bus>255 || slot>31 || fn>7)return -EINVAL;
-    t->ssd=pci_get_domain_bus_and_slot(domain,bus,PCI_DEVFN(slot,fn));
+    for_each_pci_dev(pdev)
+        if(!strcasecmp(pci_name(pdev),bdfs[index]))break;
+    t->ssd=pdev;
     if(!t->ssd)return -ENODEV;
     if(t->ssd->driver || !vendor_allowed(t->ssd->vendor) ||
        t->ssd->class!=PCI_CLASS_STORAGE_EXPRESS)return -EBUSY;
@@ -697,7 +697,7 @@ static int __init target_init(void)
         if(queue_depths[i] && !valid_depth(queue_depths[i]))return -EINVAL;
     for(i=0;i<nbdfs;i++) {
         if(!serials[i] || !*serials[i] || strlen(serials[i])>20)return -EINVAL;
-        for(j=0;j<i;j++)if(!strcmp(bdfs[i],bdfs[j]))return -EINVAL;
+        for(j=0;j<i;j++)if(!strcasecmp(bdfs[i],bdfs[j]))return -EINVAL;
     }
     mutex_lock(&target_lock);
     ret=misc_register(&target_misc);if(ret)goto unlock;
