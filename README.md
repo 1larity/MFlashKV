@@ -35,11 +35,27 @@ Run `make` to list the available targets. Each initiator target builds its libra
 
 | Component | Requirements | Command |
 |---|---|---|
+| [CUDA PureLRU](#cuda-purelru) | C++17, CUDA Toolkit 12.2 or later, Hopper or newer GPU | `make -j lru-cuda` |
 | CUDA local | Linux x86-64, Hopper or newer GPU, C++17, CUDA Toolkit 12.2 or later, GPU access to the SSD doorbell | `make -j cuda-local DEPTH=256` |
 | CUDA with RoCE | Linux x86-64, Hopper or newer GPU, RoCEv2 NIC supported by DOCA GPUNetIO verbs, C++17, CUDA Toolkit 12.2 or later, DOCA 3.4, libibverbs and libmlx5 development files, and GPUDirect RDMA peer-memory support for GPU buffer registration | `make -j cuda DEPTH=256` |
 | Ascend initiator | Linux AArch64, Ascend 950 AIV, UDMA, CANN with Bisheng, matching ACLSHMEM source and library, HCCP headers, libRA and liburma | `make -j ascend` |
 | SSD target | Kernel build tree matching the running kernel, OFED for verbs or UBCORE for URMA (local uses the kernel headers) | `make target TRANSPORT=verbs` / `make target TRANSPORT=urma` / `make target TRANSPORT=local` |
 | CUDA HBM target | Verbs or local target requirements plus the CUDA Toolkit | `make target-hbm` |
+
+## CUDA PureLRU
+
+[PureLRU](include/mflashkv/lru/cuda.hpp) is a standalone, high-performance LRU cache manager for GPU workloads. It tracks integer keys and physical slots on the GPU. The application owns the data and decides how to fill misses. The library builds independently of the NVMe target, network stack and inference framework.
+
+```sh
+make lru-cuda ARCH=sm_90
+```
+
+Include `<mflashkv/lru/cuda.hpp>` and link `build/lru/cuda/sm_90/libmflashkv_lru_cuda.a`. The API lives in `mflashkv::cuda`.
+
+1. Create an empty pool with `create_lru`. Use `seed_lru` to describe pages already in memory, in order from least to most recently used.
+2. Call `access_lru` with distinct keys and a device-side count. One cooperative kernel keeps hits in place, assigns missed keys to the oldest unreferenced slots and updates recency in input order. The same CUDA Graph can replay batches of different sizes.
+3. Use the returned slots, miss flags and optional evicted keys to move data. The directory reflects reservations immediately. Order the corresponding fills before consuming the data. Device code can query `lru_view` without updating recency.
+4. Finish outstanding work and retire graphs that reference the pool before calling `destroy_lru`.
 
 ## Examples
 
