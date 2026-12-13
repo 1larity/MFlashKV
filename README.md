@@ -18,6 +18,12 @@ MFlashKV lets accelerator kernels read and write 4 KiB blocks on an NVMe SSD. Ea
 
 The application owns payload memory and chooses the link for each request. Both backends accept the same descriptor array, device-side request counts and per-request status layout. Shared descriptors live in `mflashkv`. The `mflashkv::cuda` and `mflashkv::ascend` APIs supply connection setup and kernel launch on their native streams. [API and ownership](API_IOLINK.md) · [Transport design](DESIGN.md)
 
+## 🔥 News
+
+- **[2026/12/14]** Released [PureLRU](#cuda-purelru), a standalone, high-performance LRU cache manager for GPUs.
+- **[2026/12/10]** Added [GPU-initiated local NVMe I/O](#local-ssd). GPUs can now manage NVMe queues directly without an RDMA NIC.
+- **[2026/12/06]** Open-sourced MFlashKV with support for [NVIDIA CUDA over RoCEv2](#cuda) and [Ascend AIV over UDMA](#ascend).
+
 ## SSD access while the target module is active
 
 The `mflashkv_target.ko` kernel module runs on the SSD host. It takes exclusive control of the selected NVMe controller, creates I/O queues for the initiator and exposes its control interface at `/dev/mflashkv_target`. Before takeover, unmount filesystems, disable swap on the controller and stop I/O to all its namespaces. Once the native `nvme` driver is unbound, Linux loses block-device access to those namespaces and their filesystems.
