@@ -209,7 +209,7 @@ int open_local_link(const LocalLinkOptions& o, IoLink* link) {
         if (e.buffer_kind == MFLASHKV_BUFFER_SHARED) {
             const auto& s = claim.shared;
             initial.remote.nvme.first_block += s.partition_start;
-            initial.state.nvme = {s.sq_tail, s.cq_head, s.cq_phase, 0};
+            initial.state.nvme = {s.sq_tail, s.cq_head, s.cq_phase, MFLASHKV_SHARED_CID_BASE};
         }
         detail::checked(cudaMalloc(&r->device, sizeof(initial)));
         detail::checked(cudaMemcpy(r->device, &initial, sizeof(initial), cudaMemcpyHostToDevice));
@@ -220,8 +220,11 @@ int open_local_link(const LocalLinkOptions& o, IoLink* link) {
     } catch (const std::bad_alloc&) {
         return -ENOMEM;
     } catch (int rc) {
-        if (rc == kProcessExitRequired)
+        if (rc == kProcessExitRequired) {
+            if (link->remote.memory.buffer_kind == MFLASHKV_BUFFER_SHARED)
+                (void)detail::return_shared_queue(*link);
             return rc;
+        }
         const int cleanup = close_link(link);
         return cleanup ? cleanup : rc;
     }

@@ -2,9 +2,6 @@
  * SQ/CQ allocations and doorbells for the entire session. */
 #include <linux/blk-mq.h>
 #include <linux/blkdev.h>
-#ifdef BLK_OPEN_READ
-#include <linux/blk-integrity.h>
-#endif
 #include <linux/nvme_ioctl.h>
 #include <linux/version.h>
 #include "nvme_queue.generated.h"
@@ -18,6 +15,30 @@
 static struct block_device *shared_disk;
 static struct request_queue **poll_enabled;
 static unsigned int nr_enabled;
+
+int nvme_submit_sync_cmd(struct request_queue *q, struct nvme_command *cmd,
+                         void *buffer, unsigned int bufflen);
+
+static int check_shared_format(struct nvme_ctrl *ctrl, u32 nsid)
+{
+    struct nvme_command cmd = {};
+    struct nvme_id_ns *ns = kmalloc(sizeof(*ns), GFP_KERNEL);
+    int ret;
+
+    if (!ns)
+        return -ENOMEM;
+    cmd.identify.opcode = nvme_admin_identify;
+    cmd.identify.cns = NVME_ID_CNS_NS;
+    cmd.identify.nsid = cpu_to_le32(nsid);
+    ret = nvme_submit_sync_cmd(ctrl->admin_q, &cmd, ns, sizeof(*ns));
+    if (!ret && nvme_lba_bytes(ns) != bdev_logical_block_size(shared_disk)) {
+        pr_err("mflashkv_target: unsupported NVMe LBA format on %pg (FLBAS=%#x DPS=%#x)\n",
+               shared_disk, ns->flbas, ns->dps);
+        ret = -EINVAL;
+    }
+    kfree(ns);
+    return ret > 0 ? -EIO : ret;
+}
 
 /* Bit indices from drivers/nvme/host/pci.c. */
 enum { NVMEQ_ENABLED = 0, NVMEQ_SQ_CMB = 1, NVMEQ_POLLED = 3 };
@@ -62,6 +83,8 @@ static int reserve_poll_queues(struct request_queue *queue, struct pci_dev *ssd,
     unsigned int i, count = 0, polls = 0;
     int ret = -EOPNOTSUPP;
 
+    if (set->queue_depth > MFLASHKV_SHARED_CID_BASE)
+        return -EOPNOTSUPP;
     mutex_lock(&set->tag_list_lock);
     queue_for_each_hw_ctx(queue, hctx, idx) {
         struct nvme_queue *n = hctx->driver_data;
@@ -170,7 +193,6 @@ static int shared_start(void)
     ctrl = disk_to_dev(shared_disk->bd_disk)->parent;
     if (!ctrl || !ctrl->parent || !dev_is_pci(ctrl->parent) || !queue->tag_set ||
         bdev_read_only(shared_disk) || bdev_is_zoned(shared_disk) ||
-        blk_get_integrity(shared_disk->bd_disk) || bdev_logical_block_size(shared_disk) > 4096 ||
         i_size_read(shared_disk->bd_inode) < 4096)
         goto put_disk;
     ssd = to_pci_dev(ctrl->parent);
@@ -178,6 +200,9 @@ static int shared_start(void)
         goto put_disk;
     nsid = shared_disk->bd_disk->fops->ioctl(shared_disk, SHARED_MODE, NVME_IOCTL_ID, 0);
     if (nsid <= 0)
+        goto put_disk;
+    ret = check_shared_format(dev_get_drvdata(ctrl), nsid);
+    if (ret)
         goto put_disk;
     bar = pci_iomap(ssd, 0, sizeof(u64));
     if (!bar) {

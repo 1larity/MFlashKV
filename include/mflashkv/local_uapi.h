@@ -5,6 +5,8 @@ struct mflashkv_local_ipc { __u8 gpu_uuid[16], ipc_handle[64]; };
 struct mflashkv_local_hbm { struct mflashkv_hbm_request target; struct mflashkv_local_ipc ipc; };
 #define MFLASHKV_SHARED_SQ_IO 1U
 #define MFLASHKV_SHARED_CQ_IO 2U
+/* Linux indexes requests by CID[11:0]. Reserve the upper half for Shared. */
+#define MFLASHKV_SHARED_CID_BASE 0x800U
 struct mflashkv_shared_queue {
     __u32 sq_tail, cq_head, cq_phase, flags;
     __u64 partition_start; /* CLAIM only, in 4 KiB blocks from the start of the namespace */

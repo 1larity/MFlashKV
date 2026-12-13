@@ -28,7 +28,10 @@ endif
 all:
 ifeq ($(SHARED),1)
 	@test "$$(uname -r)" = "$$(cat $(KDIR)/include/config/kernel.release)" || { echo "Shared requires headers for the running kernel"; exit 1; }
-	@bpftool btf dump file /sys/kernel/btf/nvme format c | sed -n '/^struct nvme_queue {/,/^};/p' > nvme_queue.generated.h
+	@bpftool btf dump file /sys/kernel/btf/nvme format c | sed -n \
+		-e '/^enum nvme_ctrl_state {/,/^};/p' \
+		-e '/^struct nvme_ctrl {/,/\*admin_q;/{s/\*admin_q;/&\n};/;p;}' \
+		-e '/^struct nvme_queue {/,/^};/p' > nvme_queue.generated.h
 	@test -s nvme_queue.generated.h || { echo "Shared needs bpftool and BTF for the loaded nvme driver"; exit 1; }
 endif
 	$(MAKE) -C $(KDIR) ARCH=$(KERNEL_ARCH) M=$(CURDIR) modules

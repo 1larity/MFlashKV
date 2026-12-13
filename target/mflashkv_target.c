@@ -303,13 +303,21 @@ static int create_io_queues(struct kt_target *controller,struct kt_target *q)
     /* On failure the controller may still own the CQ: STOP must precede unmap. */
     return admin_submit(controller,&cmd);
 }
+static unsigned int nvme_lba_bytes(const struct nvme_id_ns *ns)
+{
+    /* FLBAS bits 6:5 and 3:0 select one of 64 formats in the Identify page.
+     * Older kernel headers declare only the first 16 entries. */
+    unsigned int fmt=(ns->flbas & 0x0f) | ((ns->flbas & 0x60) >> 1);
+    const struct nvme_lbaf *lbaf=(const void*)ns+offsetof(struct nvme_id_ns,lbaf)+fmt*sizeof(*lbaf);
+    if(ns->dps || lbaf->ms || lbaf->ds<9 || lbaf->ds>12)return 0;
+    return 1U<<lbaf->ds;
+}
 static int nvme_start(struct kt_target *t,unsigned int index)
 {
-    unsigned int domain,bus,slot,fn,fmt,j;
+    unsigned int domain,bus,slot,fn,j;
     struct nvme_command cmd={};
     struct nvme_id_ctrl *ctrl;
     struct nvme_id_ns *ns;
-    const struct nvme_lbaf *lbaf;
     char serial[21]={};
     u64 cap;
     unsigned int max_depth=0;
@@ -370,12 +378,9 @@ static int nvme_start(struct kt_target *t,unsigned int index)
     memset(ctrl,0,PAGE_SIZE);cmd.identify.cns=NVME_ID_CNS_NS;cmd.identify.nsid=cpu_to_le32(1);
     ret=admin_submit(t,&cmd);if(ret)return ret;
     ns=(void*)ctrl;
-    /* FLBAS bits 6:5 and 3:0 select one of 64 formats in the Identify page.
-     * Older kernel headers declare only the first 16 entries. */
-    fmt=(ns->flbas & 0x0f) | ((ns->flbas & 0x60) >> 1);
-    lbaf=(void*)ns+offsetof(struct nvme_id_ns,lbaf)+fmt*sizeof(*lbaf);
-    if(ns->dps || lbaf->ms || lbaf->ds<9 || lbaf->ds>12)return -EINVAL;
-    t->ep.lba_bytes=1U<<lbaf->ds;t->ep.ns_blocks=le64_to_cpu(ns->nsze);
+    t->ep.lba_bytes=nvme_lba_bytes(ns);
+    if(!t->ep.lba_bytes)return -EINVAL;
+    t->ep.ns_blocks=le64_to_cpu(ns->nsze);
     if(use_wrr) {
         memset(&cmd,0,sizeof(cmd));cmd.features.opcode=nvme_admin_set_features;
         cmd.features.fid=cpu_to_le32(NVME_FEAT_ARBITRATION);
